@@ -27,33 +27,35 @@
 * **Findings:** Sent an HTTP `HEAD` request directly to the root web endpoint and observed `Server: Heroku` and `Via: 1.1 heroku-router` (confirming Heroku routing), `Access-Control-Allow-Origin: *` (permissive cross-origin policy), `X-Content-Type-Options: nosniff` and `X-Frame-Options: SAMEORIGIN` (partial hardening headers with no strict `Content-Security-Policy`), and `X-Recruiting: /#/jobs` (a custom header leaking an internal route path).
 * **Evidence:** ![HTTP Header Fingerprinting](images/activity1-curl-headers.png)
 
-### Activity 2: Header-Disclosed Route Verification (`/#/jobs`)
-* **Method / Target Checked:** Navigated directly to `https://juice-shop.herokuapp.com/#/jobs` after observing `X-Recruiting: /#/jobs` in the HTTP response headers.
-* **Explanation:** Followed up on a custom response header lead to verify whether the referenced application route resolves and renders on the frontend.
-* **Findings:** Confirmed that informational HTTP response headers can expose internal or unlinked frontend routes within the single-page application.
-* **Evidence:** ![Header-Disclosed Route Verification](images/activity2-jobs-route.png)
-
-### Activity 3: Client-Side JavaScript Bundle & Route Enumeration (`/#/score-board`)
-* **Method / Tool Used:** Browser Developer Tools -> **Sources** tab -> `main.js`
-* **Explanation:** Inspected client-side JavaScript bundles delivered to the browser and searched `main.js` for route definitions (`routerLink`) to uncover unlinked or hidden frontend paths.
+### Activity 2: Client-Side JavaScript Bundle & Route Enumeration (`/#/score-board`)
+* **Method / Tool Used:** Browser Developer Tools -> **Sources** tab -> `main.js`, followed by direct navigation to `https://juice-shop.herokuapp.com/#/score-board`
+* **Explanation:** Inspected client-side JavaScript bundles delivered to the browser and searched `main.js` for route definitions (`routerLink`) to uncover unlinked or hidden frontend paths, then tested direct access to the discovered route.
 * **Findings:** Searching `main.js` for `score-board` returned 7 matches including `'/score-board'` inside an Angular `routerLink` array, and navigating directly to `https://juice-shop.herokuapp.com/#/score-board` loaded the hidden Score Board page without a visible navigation link, showing Broken Access Control / Security Through Obscurity.
 * **Evidence:**
-  ![JS Route Discovery in main.js](images/activity3-sources-scoreboard.png)
-  ![Direct Access to Score Board](images/activity3-scoreboard-page.png)
+  ![JS Route Discovery in main.js](images/activity2-sources-scoreboard.png)
+  ![Direct Access to Score Board](images/activity2-scoreboard-page.png)
 
-### Activity 4: REST API & Authentication Traffic Mapping
+### Activity 3: REST API & Authentication Traffic Mapping
 * **Method / Tool Used:** Browser Developer Tools -> **Network** tab (`Fetch/XHR` filter with `Keep log` enabled)
 * **Explanation:** Monitored live `Fetch/XHR` requests generated during login and page transitions to identify backend REST API endpoints, HTTP methods, and response status codes.
-* **Findings:** Mapped backend endpoints including `POST /rest/user/login`, `GET /rest/user/whoami`, `GET /rest/user/whoami?fields=email`, `POST /rest/saveLoginIp`, and `GET /rest/products/search?q=`, observing HTTP `200` responses during session initialization and authentication flows.
-* **Evidence:** ![Network API Traffic](images/activity4-network-api.png)
-
-### Activity 5: Authentication Endpoint Input Probing & Search Reflection
-* **Method / Payload Tested:** Submitted `' OR '1'='1'--` in the `email` parameter (with arbitrary password input) to `POST /rest/user/login`, and tested `<iframe src="javascript:alert('XSS')">` in the product search bar (`/#/search?q=`).
-* **Explanation:** Actively probed how the application handles SQL metacharacters (`'` and `--`) in authentication input and how search query parameters are rendered in the DOM.
-* **Findings:** The login endpoint returned HTTP `200` followed by authenticated `whoami` requests without a valid password (SQL Injection authentication bypass), while the search bar reflected the injected `iframe` payload into the DOM and executed JavaScript (`juice-shop.herokuapp.com says xss`, DOM-Based Cross-Site Scripting).
+* **Findings:** Mapped backend endpoints including `Challenges/?name=Score%20Board`, `application-configuration`, `POST /rest/user/login`, `GET /rest/user/whoami`, `GET /rest/user/whoami?fields=email`, `POST /rest/saveLoginIp`, and `GET /rest/products/search?q=`, observing HTTP `200` responses during session initialization and authentication flows.
 * **Evidence:**
-  ![SQLi Login Bypass](images/activity5-sqli-login.png)
-  ![DOM XSS Proof](images/activity5-dom-xss.png)
+  ![Network API Traffic](images/activity3-network-traffic.png)
+  ![Authentication Bypass and Session 200 Responses](images/activity3-network-login-200.png)
+
+### Activity 4: Authentication Endpoint Input Probing (SQL Injection)
+* **Method / Payload Tested:** Submitted `' OR '1'='1'--` in the `email` parameter (with arbitrary password input `test123`) to `POST /rest/user/login` via the login form.
+* **Explanation:** Actively probed how the backend authentication query handles SQL metacharacters (`'` and `--`) in user-supplied login input.
+* **Findings:** The server accepted the SQL injection payload and returned HTTP `200` on `login` followed by authenticated `whoami` requests without valid credentials, resulting in an authenticated session (`admin@juice-sh.op`) due to unsanitized input handling in the login query.
+* **Evidence:**
+  ![SQLi Login Payload](images/activity4-sqli-payload.png)
+  ![Authenticated Admin Session](images/activity4-admin-session.png)
+
+### Activity 5: Search Input Reflection & DOM XSS Probing
+* **Method / Payload Tested:** Submitted `<iframe src="javascript:alert('XSS')">` into the product search bar (`/#/search?q=`).
+* **Explanation:** Probed client-side input sanitization and DOM rendering behavior by injecting an HTML `<iframe>` element with a `javascript:` URI into the search query parameter.
+* **Findings:** The application reflected the search input into the DOM without sufficient sanitization, executing arbitrary JavaScript (`juice-shop.herokuapp.com says xss`) inside the browser context (DOM-Based Cross-Site Scripting).
+* **Evidence:** ![DOM XSS Proof](images/activity5-dom-xss.png)
 
 ---
 
